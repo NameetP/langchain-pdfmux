@@ -3,3 +3,11 @@ build/
 *.egg-info/
 __pycache__/
 .venv/
+
+# Secrets & credentials
+.env
+.env.local
+*.pem
+*.key
+credentials/
+secrets/
