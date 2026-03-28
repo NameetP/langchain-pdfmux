@@ -9,11 +9,16 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterator
 
 from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
+
+logger = logging.getLogger(__name__)
+
+_VALID_QUALITY = {"fast", "standard", "high"}
 
 
 class PDFMuxLoader(BaseLoader):
@@ -27,6 +32,8 @@ class PDFMuxLoader(BaseLoader):
     Args:
         file_path: Path to a PDF file or directory containing PDFs.
         quality: Extraction quality — "fast", "standard" (default), or "high".
+        glob: Glob pattern for matching PDF files in a directory.
+              Defaults to "*.pdf".
 
     Example::
 
@@ -43,25 +50,53 @@ class PDFMuxLoader(BaseLoader):
         file_path: str | Path,
         *,
         quality: str = "standard",
+        glob: str = "*.pdf",
     ) -> None:
         self.file_path = Path(file_path)
+        if quality not in _VALID_QUALITY:
+            raise ValueError(
+                f"Invalid quality {quality!r}. Must be one of: {', '.join(sorted(_VALID_QUALITY))}"
+            )
         self.quality = quality
+        self.glob = glob
+
+        # Validate path exists
+        if not self.file_path.exists():
+            raise ValueError(
+                f"Path does not exist: {self.file_path}. "
+                "Provide a valid path to a PDF file or directory."
+            )
 
     def lazy_load(self) -> Iterator[Document]:
         """Lazily load documents from the PDF(s).
 
         Yields:
             Document objects with page_content and metadata.
+
+        Raises:
+            ImportError: If pdfmux is not installed.
+            RuntimeError: If pdfmux fails to process a file.
         """
-        import pdfmux
+        try:
+            import pdfmux
+        except ImportError:
+            raise ImportError(
+                "pdfmux is required for PDFMuxLoader. Install it with: pip install pdfmux"
+            )
 
         if self.file_path.is_dir():
-            paths = sorted(self.file_path.glob("*.pdf"))
+            paths = sorted(self.file_path.glob(self.glob))
+            if not paths:
+                logger.warning("No files matching %r found in %s", self.glob, self.file_path)
         else:
             paths = [self.file_path]
 
         for path in paths:
-            chunks = pdfmux.load_llm_context(path, quality=self.quality)
+            try:
+                chunks = pdfmux.load_llm_context(path, quality=self.quality)
+            except Exception as exc:
+                raise RuntimeError(f"pdfmux failed to process {path}: {exc}") from exc
+
             for chunk in chunks:
                 yield Document(
                     page_content=chunk["text"],
